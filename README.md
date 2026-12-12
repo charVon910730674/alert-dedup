@@ -23,6 +23,9 @@ Alertmanager ──POST──> alert-dedup :8065 ──POST──> prometheus-we
   `max_messages` 条消息。
 - **截断**：单条消息最多携带 `max_alerts_per_message` 个告警；被截断的告警
   也标记为已发送，不在后续消息中补发。
+- **告警名称注入**：按 `alertname` 给每条告警补 `annotations.title`（中文名），
+  钉钉模板的“告警名称”不再空白。已有 `title` 的告警保持原值；未收录的
+  `alertname` 回退为 `alertname` 本身。映射表为 `TITLE_MAP`，见下文。
 - **失败回滚**：转发上游失败时撤销本次去重/限流标记并返回 `502`，
   Alertmanager 会按自己的重试策略重发。
 - **状态持久化**：去重与限流状态写入 `state.json`，服务重启不丢失。
@@ -71,6 +74,17 @@ sudo ./scripts/uninstall.sh --purge
 | `state_file` | `/opt/alert-dedup/state.json` | 状态文件路径 |
 
 `state.json` 由程序自动维护，**不要**提交到仓库。
+
+## 告警名称映射（TITLE_MAP）
+
+钉钉模板的“告警名称”读取 `annotations.title`。改代理在转发前按 `TITLE_MAP`
+注入该字段，当前覆盖 40 条常用规则（GPU/DCGM、InfiniBand、节点/IPMI、温度）。
+
+- 位置：`dedup_proxy.py` 顶部的 `TITLE_MAP`；
+- 新增映射：`"alertname": "中文名称"`，保存后
+  `sudo systemctl restart alert-dedup`；
+- 不在表中的告警显示 `alertname`，不会空白；
+- 模板里已有 `title` 的告警不会被覆盖。
 
 ## Alertmanager 配置示例
 
@@ -126,6 +140,8 @@ python3 -m unittest discover -s tests -v
 
 ## 变更记录
 
+- **v1.2** 2026-12-12：新增 `TITLE_MAP` 与 `inject_title()`，按 alertname
+  注入 `annotations.title`（40 条常用告警中文名），补 3 项单元测试。
 - **v1.1** 2026-10-27：`status` 纳入去重指纹，修复 `resolved` 通知被
   `firing` 的去重记录吞掉的问题。
 - **v1.0** 2026-10-12：初始版本，支持去重、限流、单消息截断与状态持久化。

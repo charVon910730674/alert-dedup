@@ -100,5 +100,24 @@ class FilterTest(unittest.TestCase):
         self.assertEqual(stat["cap_skip"], 2)
 
 
+class TitleInjectTest(unittest.TestCase):
+    def test_known_alertname_gets_chinese_title(self):
+        payload = {"alerts": [alert(name="GPUIsDown")]}
+        dedup.inject_title(payload)
+        self.assertEqual(payload["alerts"][0]["annotations"]["title"], "GPU 掉卡")
+
+    def test_unknown_alertname_falls_back_to_alertname(self):
+        payload = {"alerts": [alert(name="SomeNewAlert")]}
+        dedup.inject_title(payload)
+        self.assertEqual(payload["alerts"][0]["annotations"]["title"], "SomeNewAlert")
+
+    def test_existing_title_is_preserved(self):
+        a = alert(name="GPUIsDown")
+        a["annotations"]["title"] = "自定义"
+        payload = {"alerts": [a]}
+        dedup.inject_title(payload)
+        self.assertEqual(payload["alerts"][0]["annotations"]["title"], "自定义")
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

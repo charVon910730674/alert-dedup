@@ -32,8 +32,69 @@ RL_MAX = int(RL.get("max_messages", 3))
 RL_WINDOW = int(RL.get("window_seconds", 3600))
 STATE_PATH = CONF.get("state_file", "/opt/alert-dedup/state.json")
 
+# 钉钉消息“告警名称”：按 alertname 注入 annotations.title。
+# 已有 title 的告警保持原值；未收录的 alertname 回退为 alertname 本身，避免名称空白。
+TITLE_MAP = {
+    # GPU / DCGM
+    "HighGPUMemoryUsage": "显存使用率过高",
+    "HighGPUTemperature": "GPU 温度过高",
+    "GpuEccDoubleBitError": "GPU ECC 双位错误",
+    "HighGPUTemperature and Lower_POWER_USAGE": "GPU 高温低功耗",
+    "GPUIsDown": "GPU 掉卡",
+    "UncorrectableError": "GPU 不可纠正错误",
+    "CorrectableError": "GPU 可纠正错误",
+    "PCIeReplayErrors": "PCIe 重放错误",
+    "GpuMissingCount": "GPU 数量缺失",
+    "DcgmMetricsMissing": "DCGM 指标缺失",
+    "GpuXidError": "GPU XID 错误",
+    "GpuStuckFrozen": "GPU 卡死",
+    # InfiniBand
+    "InfiniBandHighReceiveErrorRate": "IB 接收错误率高",
+    "IB port is down": "IB 端口 Down",
+    "IB port is not active": "IB 端口未激活",
+    "InfiniBandSwitchRelayErrors": "IB 交换机中继错误",
+    "InfiniBandRemotePhysicalErrors": "IB 远端物理错误",
+    "IB info is error": "IB 信息异常",
+    "InfiniBandSymbolErrors": "IB 符号错误",
+    "InfiniBandLinkDowned": "IB 链路 Down",
+    "InfiniBandLinkErrorRecovery": "IB 链路错误恢复",
+    "InfiniBandBufferOverrun": "IB 缓冲区溢出",
+    "InfiniBandSwitchSymbolErrors": "IB 交换机符号错误",
+    "InfiniBandSwitchLinkErrorRecovery": "IB 交换机链路错误恢复",
+    "InfiniBandSwitchBufferOverrun": "IB 交换机缓冲区溢出",
+    "IBPortNotAllUp": "IB 端口未全部 Up",
+    # 节点 / IPMI
+    "Memory_hardware": "内存硬件故障",
+    "hard disk bad": "硬盘故障",
+    "Processor hardware error": "CPU 硬件故障",
+    "speed fan bad": "风扇转速异常",
+    "node is bad": "节点宕机",
+    "power bad": "电源故障",
+    "CPUThrottling": "CPU 限频",
+    "MemoryHardwareCorrupted": "内存硬件损坏",
+    "FilesystemReadonly": "文件系统只读",
+    "IpmiCpuTempHigh": "IPMI CPU 温度高",
+    "IpmiInletTempHigh": "IPMI 进风温度高",
+    "IpmiCoreError": "IPMI 核心错误",
+    "ExporterDown": "Exporter 掉线",
+    # 温度
+    "temperature_cels error": "温度异常",
+}
+
 LOCK = threading.Lock()
 STATE = {"dedup": {}, "rate": {}}   # dedup: fp -> last_sent_ts ; rate: alertname -> [ts,...]
+
+
+def inject_title(payload):
+    """为待发送告警补充 annotations.title（不覆盖已有值）。"""
+    for alert in payload.get("alerts", []) or []:
+        ann = alert.get("annotations")
+        if not isinstance(ann, dict):
+            ann = {}
+            alert["annotations"] = ann
+        if not ann.get("title"):
+            name = (alert.get("labels") or {}).get("alertname", "")
+            ann["title"] = TITLE_MAP.get(name, name)
 
 
 def log(*a):
@@ -146,6 +207,7 @@ class Handler(BaseHTTPRequestHandler):
             save_state()
 
         payload["alerts"] = [a for _, _, a in to_send]
+        inject_title(payload)
         try:
             forward(payload)
             log("forwarded", len(to_send), "alerts;", stat)
